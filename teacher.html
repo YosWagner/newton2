@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>דשבורד מורה – החוק השני של ניוטון</title>
+<link href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+<style>
+  .wrap{max-width:1400px;margin:16px auto;padding:0 14px}
+  .bar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;background:#fff;padding:12px;border-radius:14px;box-shadow:0 2px 8px rgba(0,0,0,.04)}
+  .bar input,.bar select{padding:7px 10px;border:1.5px solid #cbd5e1;border-radius:9px;font:inherit}
+  .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin:14px 0}
+  .card{background:#fff;border-radius:14px;padding:14px;box-shadow:0 2px 8px rgba(0,0,0,.04)}
+  .card .n{font-size:28px;font-weight:700;color:#1e3a8a} .card .l{color:#6b7280;font-size:14px}
+  .tabs{display:flex;gap:6px;margin:10px 0}
+  .tabs button{border:0;background:#e2e8f0;border-radius:10px 10px 0 0;padding:8px 16px;font-weight:600}
+  .tabs button.on{background:#fff;color:#1d4ed8}
+  .panel{background:#fff;border-radius:0 14px 14px 14px;padding:12px;overflow:auto;box-shadow:0 2px 8px rgba(0,0,0,.04)}
+  table.mx{border-collapse:collapse;font-size:13px}
+  table.mx th,table.mx td{border:1px solid #e5e7eb;padding:4px 6px;text-align:center;white-space:nowrap}
+  table.mx th{background:#f8fafc;position:sticky;top:0;z-index:2}
+  table.mx td.nm{text-align:right;position:sticky;right:0;background:#fff;z-index:1;cursor:pointer;font-weight:600;color:#1e3a8a}
+  table.mx td.nm:hover{text-decoration:underline}
+  .c-ok{background:#bbf7d0} .c-hint{background:#fef08a} .c-sol{background:#fed7aa} .c-bad{background:#fecaca} .c-try{background:#f1f5f9;color:#64748b}
+  table.df{border-collapse:collapse;width:100%;font-size:14px}
+  table.df th,table.df td{border-bottom:1px solid #e5e7eb;padding:7px 8px;text-align:right;vertical-align:top}
+  table.df th{background:#f8fafc;cursor:pointer;position:sticky;top:0}
+  .bar-in{height:9px;border-radius:6px;background:#e5e7eb;width:110px;display:inline-block;vertical-align:middle;overflow:hidden;margin-left:6px}
+  .bar-in i{display:block;height:100%;background:#16a34a}
+  .wv{display:inline-block;background:#fee2e2;color:#991b1b;border-radius:6px;padding:0 6px;margin:1px;font-size:12.5px}
+  .wv.k{background:#ffedd5;color:#9a3412}
+  .msg{border-bottom:1px solid #e5e7eb;padding:10px 4px}
+  .msg .h{font-size:13px;color:#6b7280}
+  .tl{font-size:13.5px} .tl div{padding:3px 0;border-bottom:1px dashed #eee}
+  .demo{background:#fef3c7;color:#92400e;padding:8px 12px;border-radius:10px;margin-top:10px}
+</style>
+</head>
+<body>
+<script>
+  const CONFIG = {
+    API_URL: '',          // אותה כתובת /exec כמו ב-index.html
+  };
+</script>
+<script src="questions.js"></script>
+
+<header class="top"><h1>📊 דשבורד מורה – החוק השני של ניוטון</h1><span class="who" id="upd"></span></header>
+<div class="wrap">
+  <div class="bar">
+    <label>סיסמת מורה <input type="password" id="key" size="12"></label>
+    <button class="btn" id="load">טעינה / רענון</button>
+    <label>כיתה <select id="cls"><option value="">כל הכיתות</option></select></label>
+    <label>חיפוש תלמיד <input id="q" placeholder="שם"></label>
+    <label><input type="checkbox" id="auto"> רענון אוטומטי (דקה)</label>
+    <button class="btn ghost" id="csv">⬇ ייצוא CSV</button>
+  </div>
+  <div id="demo"></div>
+  <div class="cards" id="cards"></div>
+  <div class="tabs">
+    <button data-t="mx" class="on">תמונת כיתה</button>
+    <button data-t="df">איפה מתקשים</button>
+    <button data-t="nt">הודעות מתלמידים</button>
+  </div>
+  <div class="panel" id="panel"></div>
+</div>
+
+<div class="modal" id="stuModal"><div class="box"><button class="x" data-close>×</button><div id="stuHost"></div></div></div>
+
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const md = s => String(s).replace(/`([^`]+)`/g, '<span class="m" dir="ltr">$1</span>');
+const qs = q => q.short || 'ש' + q.num;
+const ansTxt = p => p.choices ? 'בחירה ' + (p.choices.findIndex(c => c.ok) + 1) : `${p.ans} ${p.unit || ''}`;
+const PARTS = QUESTIONS.flatMap(q => q.parts.map((p, i) => ({ q, p, i, key: q.id + p.id })));
+let ROWS = [], DATA = null, TAB = 'mx';
+
+/* ---------------- טעינה ---------------- */
+$('#key').value = localStorage.getItem('n2.tkey') || '';
+async function load() {
+  if (!CONFIG.API_URL) { ROWS = demoRows(); $('#demo').innerHTML = '<div class="demo">מצב הדגמה – הנתונים מומצאים. הדביקו את כתובת ה-Apps Script ב-CONFIG.API_URL כדי לראות נתונים אמיתיים.</div>'; build(); return; }
+  localStorage.setItem('n2.tkey', $('#key').value);
+  $('#upd').textContent = 'טוען…';
+  try {
+    const r = await fetch(CONFIG.API_URL + '?action=data&key=' + encodeURIComponent($('#key').value));
+    const j = await r.json();
+    if (j.error) { $('#upd').textContent = '⚠ סיסמה שגויה'; return; }
+    ROWS = j.rows; build();
+    $('#upd').textContent = 'עודכן ' + new Date().toLocaleTimeString('he-IL');
+  } catch (e) { $('#upd').textContent = '⚠ שגיאת חיבור'; }
+}
+$('#load').onclick = load;
+setInterval(() => $('#auto').checked && load(), 60000);
+
+/* ---------------- עיבוד ---------------- */
+function build() {
+  const S = {};
+  for (const r of ROWS) {
+    const [sts, cts, name, cls, sid, qid, part, type, value, correct, extra] = r;
+    if (!name) continue;
+    const k = cls + '|' + name;
+    const s = S[k] = S[k] || { name, cls, parts: {}, notes: [], sims: 0, first: cts || sts, last: cts || sts, events: [] };
+    const t = cts || sts; if (t > s.last) s.last = t; if (t < s.first) s.first = t;
+    s.events.push({ t, qid, part, type, value, correct, extra });
+    if (type === 'note') { s.notes.push({ t, qid, text: value }); continue; }
+    if (type === 'sim') { s.sims++; }
+    if (!qid || !part) continue;
+    const c = s.parts[qid + part] = s.parts[qid + part] || { att: 0, wrong: [], hints: 0, steps: 0, ok: false, sims: 0 };
+    if (type === 'attempt') { c.att++; if (correct === 1 || correct === true || correct === '1') { if (!c.ok) c.attToOk = c.att; c.ok = true; } else c.wrong.push(value); }
+    if (type === 'hint') c.hints = Math.max(c.hints, +value || 0);
+    if (type === 'step') c.steps = Math.max(c.steps, +value || 0);
+    if (type === 'sim') c.sims++;
+  }
+  DATA = Object.values(S).sort((a, b) => a.cls.localeCompare(b.cls) || a.name.localeCompare(b.name, 'he'));
+  const classes = [...new Set(DATA.map(s => s.cls))].sort();
+  const cur = $('#cls').value;
+  $('#cls').innerHTML = '<option value="">כל הכיתות</option>' + classes.map(c => `<option ${c === cur ? 'selected' : ''}>${esc(c)}</option>`).join('');
+  render();
+}
+function students() {
+  const c = $('#cls').value, q = $('#q').value.trim();
+  return DATA.filter(s => (!c || s.cls === c) && (!q || s.name.includes(q)));
+}
+function cellOf(c) {
+  if (!c) return { cls: '', txt: '' };
+  if (c.ok) return c.steps ? { cls: 'c-sol', txt: '✓' } : c.hints ? { cls: 'c-hint', txt: '✓' } : { cls: 'c-ok', txt: '✓' };
+  if (c.att) return { cls: 'c-bad', txt: '✗' + c.att };
+  if (c.hints || c.steps) return { cls: 'c-try', txt: '…' };
+  return { cls: '', txt: '' };
+}
+function partStats(list) {
+  return PARTS.map(P => {
+    const cs = list.map(s => s.parts[P.key]).filter(Boolean).filter(c => c.att || c.hints || c.steps);
+    const n = cs.length, ok = cs.filter(c => c.ok).length, alone = cs.filter(c => c.ok && !c.hints && !c.steps).length;
+    const wrongs = {}; cs.forEach(c => c.wrong.forEach(v => { const k = String(+(+v).toPrecision(3)); wrongs[k] = (wrongs[k] || 0) + 1; }));
+    const top = Object.entries(wrongs).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([v, cnt]) => {
+      const m = (P.p.mistakes || []).find(m => Math.abs(+v - m.v) <= Math.abs(m.v) * 0.03 || (m.v === 0 && Math.abs(+v) < 0.05));
+      return { v, cnt, known: m ? m.msg : '' };
+    });
+    const solvedAtt = cs.filter(c => c.ok).map(c => c.attToOk || c.att);
+    return {
+      P, n, ok, alone,
+      pOk: n ? ok / n : 0, pAlone: n ? alone / n : 0,
+      avgAtt: solvedAtt.length ? solvedAtt.reduce((a, b) => a + b, 0) / solvedAtt.length : 0,
+      pHint: n ? cs.filter(c => c.hints).length / n : 0, pSol: n ? cs.filter(c => c.steps).length / n : 0,
+      difficulty: n ? 1 - (alone / n) : -1, top
+    };
+  });
+}
+
+/* ---------------- תצוגה ---------------- */
+function render() {
+  if (!DATA) return;
+  const list = students(), st = partStats(list);
+  const totalParts = PARTS.length;
+  const solvedAvg = list.length ? list.reduce((s, x) => s + Object.values(x.parts).filter(c => c.ok).length, 0) / list.length : 0;
+  const hardest = st.filter(x => x.n >= 2).sort((a, b) => b.difficulty - a.difficulty)[0];
+  const active = list.filter(s => Date.now() - new Date(s.last) < 7 * 864e5).length;
+  $('#cards').innerHTML = `
+    <div class="card"><div class="n">${list.length}</div><div class="l">תלמידים (${active} פעילים השבוע)</div></div>
+    <div class="card"><div class="n">${solvedAvg.toFixed(1)} / ${totalParts}</div><div class="l">ממוצע סעיפים שנפתרו</div></div>
+    <div class="card"><div class="n">${(100 * st.reduce((s, x) => s + x.alone, 0) / Math.max(1, st.reduce((s, x) => s + x.ok, 0))).toFixed(0)}%</div><div class="l">מהפתרונות – בלי רמזים</div></div>
+    <div class="card"><div class="n">${hardest ? qs(hardest.P.q) + ' (' + (hardest.P.i + 1) + ')' : '—'}</div><div class="l">הסעיף הקשה ביותר${hardest ? ' – ' + esc(hardest.P.q.title) : ''}</div></div>
+    <div class="card"><div class="n">${list.reduce((s, x) => s + x.notes.length, 0)}</div><div class="l">הודעות מתלמידים</div></div>`;
+  if (TAB === 'mx') renderMatrix(list);
+  if (TAB === 'df') renderDiff(st);
+  if (TAB === 'nt') renderNotes(list);
+}
+function renderMatrix(list) {
+  let h = `<div style="font-size:13px;margin-bottom:8px"><span class="wv" style="background:#bbf7d0;color:#166534">✓ לבד</span><span class="wv" style="background:#fef08a;color:#854d0e">✓ עם רמזים</span><span class="wv" style="background:#fed7aa">✓ אחרי פתרון מודרך</span><span class="wv">✗n – n ניסיונות, לא נפתר</span><span class="wv" style="background:#f1f5f9;color:#64748b">… רק הסתכל ברמזים</span></div>`;
+  h += '<table class="mx"><thead><tr><th>תלמיד</th><th>כיתה</th><th>נפתרו</th><th>פעילות אחרונה</th>';
+  QUESTIONS.forEach(q => h += `<th colspan="${q.parts.length}" title="${esc(q.title)}">${esc(qs(q))}</th>`);
+  h += '</tr><tr><th></th><th></th><th></th><th></th>' + PARTS.map(P => `<th title="${esc(P.p.q.replace(/`/g, ''))}">${P.i + 1}</th>`).join('') + '</tr></thead><tbody>';
+  list.forEach((s, idx) => {
+    const ok = Object.values(s.parts).filter(c => c.ok).length;
+    h += `<tr><td class="nm" data-i="${idx}">${esc(s.name)}</td><td>${esc(s.cls)}</td><td>${ok}</td><td>${fmtTime(s.last)}</td>`;
+    PARTS.forEach(P => {
+      const c = s.parts[P.key], x = cellOf(c);
+      const tip = c ? `ניסיונות ${c.att} · רמזים ${c.hints} · שלבי פתרון ${c.steps}${c.wrong.length ? ' · תשובות שגויות: ' + c.wrong.slice(-5).join(', ') : ''}` : '';
+      h += `<td class="${x.cls}" title="${esc(tip)}">${x.txt}</td>`;
+    });
+    h += '</tr>';
+  });
+  h += '</tbody></table>';
+  if (!list.length) h = '<p>אין עדיין נתונים.</p>';
+  $('#panel').innerHTML = h;
+  $('#panel').querySelectorAll('.nm').forEach(td => td.onclick = () => showStudent(list[+td.dataset.i]));
+}
+let sortKey = 'difficulty', sortDir = -1;
+function renderDiff(st) {
+  const cols = [['q', 'שאלה'], ['part', 'סעיף'], ['n', 'ניסו'], ['pOk', 'פתרו'], ['pAlone', 'פתרו לבד'], ['avgAtt', 'ניסיונות עד פתרון'], ['pHint', 'השתמשו ברמז'], ['pSol', 'פתרון מודרך'], ['top', 'תשובות שגויות נפוצות']];
+  const rows = st.filter(x => x.n > 0).sort((a, b) => sortDir * ((a[sortKey] ?? 0) - (b[sortKey] ?? 0)));
+  const pct = v => `${(100 * v).toFixed(0)}%<span class="bar-in"><i style="width:${100 * v}%"></i></span>`;
+  let h = '<p style="font-size:14px;color:#555">ממוין לפי קושי (אחוז שלא פתרו לבד). לחצו על כותרת למיון. תשובה שגויה בכתום = טעות מוכרת, ריחוף מציג את ההסבר.</p><table class="df"><thead><tr>';
+  h += cols.map(c => `<th data-k="${c[0]}">${c[1]}</th>`).join('') + '</tr></thead><tbody>';
+  rows.forEach(x => {
+    h += `<tr><td>${esc(qs(x.P.q))}<br><small>${esc(x.P.q.title)}</small></td><td style="max-width:320px">${x.P.i + 1}. ${md(esc(x.P.p.q))}<br><small>תשובה: <span dir="ltr">${esc(ansTxt(x.P.p))}</span></small></td>
+      <td>${x.n}</td><td>${pct(x.pOk)}</td><td>${pct(x.pAlone)}</td><td>${x.avgAtt ? x.avgAtt.toFixed(1) : '—'}</td><td>${pct(x.pHint)}</td><td>${pct(x.pSol)}</td>
+      <td>${x.top.map(t => `<span class="wv ${t.known ? 'k' : ''}" title="${esc(t.known)}" dir="ltr">${esc(t.v)} ×${t.cnt}</span>`).join(' ')}</td></tr>`;
+  });
+  $('#panel').innerHTML = h + '</tbody></table>' + (rows.length ? '' : '<p>אין עדיין נתונים.</p>');
+  $('#panel').querySelectorAll('th[data-k]').forEach(th => th.onclick = () => {
+    const k = th.dataset.k; if (k === 'q' || k === 'part' || k === 'top') { sortKey = 'difficulty'; } else { sortDir = sortKey === k ? -sortDir : -1; sortKey = k; } renderDiff(st);
+  });
+}
+function renderNotes(list) {
+  const notes = list.flatMap(s => s.notes.map(n => ({ ...n, s }))).sort((a, b) => (a.t < b.t ? 1 : -1));
+  $('#panel').innerHTML = notes.length ? notes.map(n => {
+    const q = QUESTIONS.find(q => q.id === n.qid);
+    return `<div class="msg"><div class="h"><b>${esc(n.s.name)}</b> (${esc(n.s.cls)}) · ${q ? esc(q.label || 'שאלה ' + q.num) : ''} · ${fmtTime(n.t)}</div>${esc(n.text)}</div>`;
+  }).join('') : '<p>אין הודעות.</p>';
+}
+function showStudent(s) {
+  const ok = Object.values(s.parts).filter(c => c.ok).length;
+  const struggled = PARTS.map(P => ({ P, c: s.parts[P.key] })).filter(x => x.c && (!x.c.ok || x.c.steps || x.c.att >= 3));
+  const names = { open: 'פתח שאלה', attempt: 'ניסיון', hint: 'רמז', step: 'שלב פתרון', sim: 'סימולציה', note: 'הודעה', login: 'כניסה', qdone: 'סיים שאלה', formulas: 'דף נוסחאות' };
+  let h = `<h3>${esc(s.name)} · ${esc(s.cls)}</h3>
+    <p>נפתרו ${ok} מתוך ${PARTS.length} סעיפים · סימולציות שנפתחו: ${s.sims} · פעילות ראשונה ${fmtTime(s.first)} · אחרונה ${fmtTime(s.last)}</p>
+    <h4>איפה התקשה</h4>${struggled.length ? '<ul>' + struggled.map(x => `<li>${esc(qs(x.P.q))} סעיף ${x.P.i + 1} – ${x.c.ok ? 'נפתר' : '<b>לא נפתר</b>'}, ${x.c.att} ניסיונות, ${x.c.hints} רמזים, ${x.c.steps} שלבי פתרון${x.c.wrong.length ? ' · שגויות: <span dir="ltr">' + esc(x.c.wrong.slice(-4).join(', ')) + '</span>' : ''}</li>`).join('') + '</ul>' : '<p>לא נמצאו קשיים בולטים 👍</p>'}
+    ${s.notes.length ? '<h4>הודעות</h4>' + s.notes.map(n => `<div class="msg">${esc(n.text)} <small>(${fmtTime(n.t)})</small></div>`).join('') : ''}
+    <h4>ציר זמן (50 אחרונים)</h4><div class="tl">${s.events.slice(-50).reverse().map(e => {
+      const q = QUESTIONS.find(q => q.id === e.qid);
+      return `<div>${fmtTime(e.t)} · ${names[e.type] || esc(e.type)} ${q ? qs(q) + (e.part ? '/' + esc(e.part) : '') : ''} ${e.type === 'attempt' ? `<span dir="ltr">${esc(e.value)}</span> ${(e.correct == 1) ? '✓' : '✗'}` : ''}</div>`;
+    }).join('')}</div>`;
+  $('#stuHost').innerHTML = h; $('#stuModal').classList.add('show');
+}
+function fmtTime(t) { if (!t) return ''; const d = new Date(t); return isNaN(d) ? esc(t) : d.toLocaleString('he-IL', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }); }
+document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => { document.querySelectorAll('.tabs button').forEach(x => x.classList.toggle('on', x === b)); TAB = b.dataset.t; render(); });
+$('#cls').onchange = render; $('#q').oninput = render;
+document.querySelectorAll('.modal').forEach(m => m.addEventListener('click', e => { if (e.target === m || e.target.hasAttribute('data-close')) m.classList.remove('show'); }));
+$('#csv').onclick = () => {
+  const list = students();
+  const head = ['כיתה', 'תלמיד', 'נפתרו', ...PARTS.map(P => `${qs(P.q)}-${P.i + 1}`)];
+  const lines = [head].concat(list.map(s => [s.cls, s.name, Object.values(s.parts).filter(c => c.ok).length, ...PARTS.map(P => { const c = s.parts[P.key]; if (!c) return ''; return c.ok ? (c.steps ? 'פתרון' : c.hints ? 'רמז' : 'לבד') : (c.att ? 'לא(' + c.att + ')' : ''); })]));
+  const csv = '﻿' + lines.map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n');
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); a.download = 'newton2-summary.csv'; a.click();
+};
+
+/* ---------------- נתוני הדגמה ---------------- */
+function demoRows() {
+  const names = ['נועה כהן', 'איתי לוי', 'מאיה פרץ', 'עומר ביטון', 'שירה אזולאי', 'יונתן מזרחי', 'תמר גבאי', 'אורי שלום', 'הילה דהן', 'רועי אברהם', 'ליה חדד', 'דניאל עמר'];
+  let seed = 7; const rnd = () => (seed = (seed * 9301 + 49297) % 233280) / 233280;
+  const rows = [], t0 = Date.now() - 3 * 864e5;
+  names.forEach((n, i) => {
+    const cls = i < 6 ? 'י1' : 'י2', skill = 0.35 + rnd() * 0.6; let t = t0 + rnd() * 2 * 864e5;
+    const ev = (qid, part, type, value = '', correct = '') => { t += 20000 + rnd() * 90000; rows.push([new Date(t).toISOString(), new Date(t).toISOString(), n, cls, 'demo', qid, part, type, value, correct, '']); };
+    ev('', '', 'login');
+    const howMany = Math.floor(8 + rnd() * QUESTIONS.length);
+    QUESTIONS.slice(0, howMany).forEach(q => {
+      ev(q.id, '', 'open');
+      q.parts.forEach(p => {
+        const hard = (p.mistakes ? 0.15 : 0) + (q.sec >= 3 ? 0.15 : 0);
+        let tries = 0, hints = 0, steps = 0, solved = false;
+        while (tries < 5 && !solved) {
+          if (rnd() < skill - hard + hints * 0.15 + steps * 0.3) { ev(q.id, p.id, 'attempt', p.choices ? p.choices.findIndex(c => c.ok) + 1 : p.ans, 1); solved = true; break; }
+          const wrong = p.choices ? 2 + Math.floor(rnd() * (p.choices.length - 1)) : p.mistakes && rnd() < 0.6 ? p.mistakes[Math.floor(rnd() * p.mistakes.length)].v : +(p.ans * (0.5 + rnd())).toFixed(2);
+          ev(q.id, p.id, 'attempt', wrong, 0); tries++;
+          if (tries >= 2 && hints < p.hints.length && rnd() < 0.7) ev(q.id, p.id, 'hint', ++hints);
+          if (tries >= 3 && rnd() < 0.5) ev(q.id, p.id, 'step', ++steps);
+          if (rnd() < 0.15 && q.sim) ev(q.id, p.id, 'sim', q.sim.type);
+        }
+      });
+    });
+    if (rnd() < 0.4) ev('q43', '', 'note', 'לא הבנתי למה המתיחות בחוט קטנה מהמשקל של המשקולת');
+  });
+  return rows;
+}
+load();
+</script>
+</body>
+</html>

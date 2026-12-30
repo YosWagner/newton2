@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>תרגול – החוק השני של ניוטון</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- ======================= הגדרות ======================= -->
+<script>
+  const CONFIG = {
+    /* הדביקו כאן את כתובת ה-Web App של Apps Script (מסתיימת ב-/exec).
+       כל עוד ריק – האתר עובד במצב הדגמה ושומר רק במכשיר. */
+    API_URL: '',
+    CLASSES: ['י1', 'י2', 'יא1', 'יא2'],   // הכיתות שיוצגו בבחירה (אפשר גם להקליד אחרת)
+    TITLE: 'החוק השני של ניוטון – תרגול'
+  };
+</script>
+<script src="questions.js"></script>
+<script src="sims.js"></script>
+
+<!-- ======================= כניסה ======================= -->
+<section id="login" hidden>
+  <h1>⚛️ החוק השני של ניוטון</h1>
+  <p>תרגול שאלות מהפרק, עם רמזים, פתרון מודרך וסימולציות.</p>
+  <label for="inName">שם מלא</label>
+  <input id="inName" autocomplete="name" placeholder="שם פרטי ושם משפחה">
+  <label for="inClass">כיתה</label>
+  <input id="inClass" list="classList" placeholder="בחרו או הקלידו">
+  <datalist id="classList"></datalist>
+  <button class="btn" id="btnLogin">כניסה</button>
+  <p style="margin-top:14px;font-size:13px">הכתובת נשמרת במכשיר. במחשב משותף – לחצו "יציאה" בסיום.</p>
+</section>
+
+<!-- ======================= האפליקציה ======================= -->
+<div id="appWrap" hidden>
+  <header class="top">
+    <h1>⚛️ החוק השני של ניוטון – תרגול</h1>
+    <div class="progress" title="התקדמות"><div id="progBar"></div></div>
+    <span class="who" id="progTxt"></span>
+    <button class="btn ghost" id="btnFormulas">📐 נוסחאות</button>
+    <button class="btn ghost" id="btnSims">🧪 סימולציות</button>
+    <span class="who" id="who"></span>
+    <span class="sync" id="sync"></span>
+    <button class="btn ghost" id="btnLogout">יציאה</button>
+  </header>
+  <div class="app">
+    <nav class="side" id="side"></nav>
+    <main id="main"></main>
+  </div>
+</div>
+
+<!-- חלון סימולציה -->
+<div class="modal" id="simModal"><div class="box">
+  <button class="x" aria-label="סגירה" data-close>×</button>
+  <h3 id="simTitle">סימולציה</h3>
+  <div id="simHost"></div>
+</div></div>
+
+<!-- חלון כללי -->
+<div class="modal" id="infoModal"><div class="box">
+  <button class="x" aria-label="סגירה" data-close>×</button>
+  <div id="infoHost"></div>
+</div></div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+/* ===================================================================
+   עזרים
+   =================================================================== */
+const $ = s => document.querySelector(s);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const md = s => String(s).replace(/`([^`]+)`/g, '<span class="m" dir="ltr">$1</span>');
+const store = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { } }
+};
+function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 2200); }
+
+/* ===================================================================
+   משתמש, מצב ורישום אירועים
+   =================================================================== */
+let USER = store.get('n2.user', null);
+const SID = Math.random().toString(36).slice(2, 10);
+const stateKey = () => 'n2.state.' + USER.cls + '|' + USER.name;
+let STATE = {};
+function P(qid, pid) { STATE[qid] = STATE[qid] || {}; return STATE[qid][pid] = STATE[qid][pid] || { att: 0, hints: 0, steps: 0, solved: false, sims: 0 }; }
+function save() { store.set(stateKey(), STATE); }
+
+let QUEUE = store.get('n2.queue', []);
+function log(type, qid = '', part = '', value = '', correct = '', extra = '') {
+  QUEUE.push({ ts: new Date().toISOString(), student: USER.name, cls: USER.cls, sid: SID, qid, part, type, value: String(value), correct, extra: String(extra) });
+  store.set('n2.queue', QUEUE); flushSoon();
+}
+let flushT = null, flushing = false;
+function flushSoon() { clearTimeout(flushT); flushT = setTimeout(flush, 800); }
+async function flush() {
+  if (!CONFIG.API_URL) { $('#sync').textContent = '● מצב הדגמה'; QUEUE = []; store.set('n2.queue', QUEUE); return; }
+  if (flushing || !QUEUE.length) return;
+  flushing = true; const batch = QUEUE.slice(0, 50);
+  try {
+    await fetch(CONFIG.API_URL, { method: 'POST', mode: 'no-cors', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ events: batch }) });
+    QUEUE = QUEUE.slice(batch.length); store.set('n2.queue', QUEUE);
+    $('#sync').textContent = '✓ נשמר';
+  } catch (e) { $('#sync').textContent = '⚠ לא מחובר – יישלח אחר כך'; }
+  flushing = false; if (QUEUE.length) flushSoon();
+}
+setInterval(() => QUEUE.length && flush(), 15000);
+window.addEventListener('online', flush);
+
+/* ===================================================================
+   בדיקת תשובה
+   =================================================================== */
+function parseNum(s) {
+  s = String(s).trim().replace(/\s/g, '').replace(',', '.').replace('−', '-').replace(/[×x]10\^?/i, 'e');
+  if (!s || isNaN(Number(s))) return null; return Number(s);
+}
+function judge(part, x) {
+  const ans = part.ans, tol = part.tol ?? 0.02;
+  const near = (a, b, t) => b === 0 ? Math.abs(a) < 0.05 : Math.abs(a - b) <= Math.abs(b) * t;
+  if (near(x, ans, tol)) return { ok: true, cls: 'ok', msg: '✔ נכון! ' + praise() };
+  for (const m of part.mistakes || []) if (near(x, m.v, 0.03)) return { ok: false, cls: 'bad', msg: '✘ ' + m.msg, code: 'mistake' };
+  if (ans !== 0 && near(-x, ans, tol)) return { ok: false, cls: 'close', msg: '↔ הגודל נכון, אבל הסימן (הכיוון) לא. בדקו איזה כיוון בחרתם כחיובי.', code: 'sign' };
+  if (ans !== 0 && near(x, ans, 0.1)) return { ok: false, cls: 'close', msg: '≈ קרוב מאוד! בדקו את החישוב או את העיגול (g = 10 m/s²).', code: 'close' };
+  if (ans !== 0 && (near(x, ans * 10, 0.03) || near(x, ans / 10, 0.03) || near(x, ans * 1000, 0.03) || near(x, ans / 1000, 0.03) || near(x, ans * 100, 0.03) || near(x, ans / 100, 0.03)))
+    return { ok: false, cls: 'close', msg: '🔟 הספרות נכונות אבל סדר הגודל לא – בדקו המרת יחידות.', code: 'units' };
+  return { ok: false, cls: 'bad', msg: '✘ לא נכון. נסו שוב' + (P(curQ.id, part.id).att >= 2 ? ' – אולי כדאי לבקש רמז?' : '.'), code: 'wrong' };
+}
+const praise = () => ['כל הכבוד!', 'מצוין!', 'יפה מאוד!', 'עבודה טובה!', 'בדיוק!'][Math.floor(Math.random() * 5)];
+
+/* ===================================================================
+   תצוגה
+   =================================================================== */
+let curQ = null;
+function qStatus(q) {
+  const ps = q.parts.map(p => P(q.id, p.id));
+  if (ps.every(p => p.solved)) return ps.some(p => p.steps > 0) ? 'help' : 'done';
+  if (ps.some(p => p.att || p.hints || p.steps || p.solved)) return 'prog';
+  return '';
+}
+function renderSide() {
+  let h = '<div class="legend"><span><i class="dot"></i>לא התחיל</span><span><i class="dot prog"></i>בתהליך</span><span><i class="dot done"></i>נפתר</span><span><i class="dot help"></i>נפתר בעזרת פתרון</span></div>';
+  SECTIONS.forEach(s => {
+    h += `<h3>${esc(s.title)}</h3>`;
+    QUESTIONS.filter(q => q.sec === s.id).forEach(q => {
+      h += `<a href="#${q.id}" class="${curQ && curQ.id === q.id ? 'active' : ''}"><i class="dot ${qStatus(q)}"></i><span>${esc(q.label || 'שאלה ' + q.num)} – ${esc(q.title)}</span></a>`;
+    });
+  });
+  $('#side').innerHTML = h;
+  const all = QUESTIONS.flatMap(q => q.parts.map(p => P(q.id, p.id)));
+  const done = all.filter(p => p.solved).length;
+  $('#progBar').style.width = (100 * done / all.length) + '%';
+  $('#progTxt').textContent = `${done}/${all.length} סעיפים`;
+}
+
+function renderQ(q) {
+  curQ = q; Sims.close();
+  const idx = QUESTIONS.indexOf(q);
+  const simBtn = (sim, extra = '') => sim ? `<button class="btn sim" data-sim='${esc(JSON.stringify(sim))}' ${extra}>🧪 ${esc(sim.label || Sims.NAMES[sim.type])}</button>` : '';
+  let h = `<article class="qcard">
+    <div class="qhead"><h2>${esc(q.label || 'שאלה ' + q.num)}: ${esc(q.title)}</h2><span class="src">${q.src ? esc(q.src) : `ספר הלימוד, עמ' ${q.page}`} · g = 10 m/s²</span></div>
+    <div class="qtext">${md(q.text)}</div>
+    ${q.fig ? `<div class="fig">${q.fig()}</div>` : ''}
+    <div class="qtools">${simBtn(q.sim)}</div>`;
+  q.parts.forEach((p, i) => {
+    const st = P(q.id, p.id);
+    h += `<div class="part ${st.solved ? 'solved' : ''}" id="part-${p.id}">
+      <div class="pq"><span class="plabel">${i + 1}</span>${md(p.q)}</div>
+      ${p.choices ? `<div class="choices">${shuffled(p.choices.length, q.id + p.id).map(k => [p.choices[k], k]).map(([c, k]) => `<label class="choice"><input type="radio" name="ch-${p.id}" value="${k}" ${st.last == k ? 'checked' : ''} ${st.solved ? 'disabled' : ''}><span>${md(c.t)}</span></label>`).join('')}</div>` : ''}
+      <div class="ansrow">
+        ${p.choices ? '' : `<input type="text" inputmode="decimal" dir="ltr" placeholder="תשובה" value="${st.last != null ? esc(st.last) : ''}" ${st.solved ? 'disabled' : ''} aria-label="תשובה לסעיף ${i + 1}">
+        <span class="unit" dir="ltr">${esc(p.unit || '')}</span>`}
+        <button class="btn" data-act="check" ${st.solved ? 'disabled' : ''}>בדיקה</button>
+        <button class="btn hint" data-act="hint">💡 רמז <small>(${st.hints}/${p.hints.length})</small></button>
+        <button class="btn sol" data-act="step">🪜 פתרון מודרך</button>
+        ${simBtn(p.sim)}
+      </div>
+      <div class="fb ${st.solved ? 'show ok' : ''}">${st.solved ? '✔ נפתר' : ''}</div>
+      <div class="hints">${p.hints.slice(0, st.hints).map((t, k) => `<div class="hintbox">💡 רמז ${k + 1}: ${md(t)}</div>`).join('')}</div>
+      <div class="steps">${p.steps.slice(0, st.steps).map((t, k) => `<div class="stepbox">🪜 שלב ${k + 1}: ${md(t)}</div>`).join('')}</div>
+      <div class="meta">${metaTxt(st)}</div>
+    </div>`;
+  });
+  h += `<div class="note"><b>✍️ איפה נתקעתם? כתבו למורה</b> (לא חובה)
+      <textarea id="noteTxt" placeholder="למשל: לא הבנתי למה המתיחות קטנה מ-mg"></textarea>
+      <button class="btn ghost" id="btnNote">שליחה למורה</button></div>
+    <div class="nav-q">
+      ${idx > 0 ? `<a class="btn ghost" href="#${QUESTIONS[idx - 1].id}">→ שאלה קודמת</a>` : '<span></span>'}
+      ${idx < QUESTIONS.length - 1 ? `<a class="btn ghost" href="#${QUESTIONS[idx + 1].id}">שאלה הבאה ←</a>` : '<span></span>'}
+    </div></article>`;
+  $('#main').innerHTML = h;
+  renderSide();
+  log('open', q.id);
+  // אירועים
+  q.parts.forEach(p => {
+    const el = $('#part-' + p.id), inp = el.querySelector('.ansrow input');
+    if (inp) inp.addEventListener('keydown', e => { if (e.key === 'Enter') check(q, p, el); });
+    el.querySelector('[data-act=check]').onclick = () => check(q, p, el);
+    el.querySelector('[data-act=hint]').onclick = () => hint(q, p, el);
+    el.querySelector('[data-act=step]').onclick = () => step(q, p, el);
+  });
+  $('#main').querySelectorAll('[data-sim]').forEach(b => b.onclick = () => {
+    const part = b.closest('.part'); openSim(JSON.parse(b.dataset.sim), q.id, part ? part.id.replace('part-', '') : '');
+  });
+  $('#btnNote').onclick = () => {
+    const t = $('#noteTxt').value.trim(); if (!t) return;
+    log('note', q.id, '', t.slice(0, 500)); $('#noteTxt').value = ''; toast('ההודעה נשלחה למורה 👍');
+  };
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+function shuffled(n, key) {   // סדר קבוע לכל תלמיד, שונה בין תלמידים
+  let hsh = 2166136261; for (const ch of key + USER.name) hsh = Math.imul(hsh ^ ch.charCodeAt(0), 16777619);
+  const r = () => ((hsh = Math.imul(hsh ^ (hsh >>> 15), 2246822507) >>> 0) / 4294967296);
+  const a = [...Array(n).keys()]; for (let i = n - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a;
+}
+function metaTxt(st) {
+  const a = [];
+  if (st.att) a.push(`ניסיונות: ${st.att}`); if (st.hints) a.push(`רמזים: ${st.hints}`); if (st.steps) a.push(`שלבי פתרון: ${st.steps}`);
+  return a.join(' · ');
+}
+function refreshPart(q, p, el) {
+  const st = P(q.id, p.id);
+  el.querySelector('.meta').textContent = metaTxt(st);
+  el.querySelector('[data-act=hint] small').textContent = `(${st.hints}/${p.hints.length})`;
+}
+
+function check(q, p, el) {
+  const st = P(q.id, p.id), fb = el.querySelector('.fb');
+  if (p.choices) return checkChoice(q, p, el, st, fb);
+  const inp = el.querySelector('.ansrow input');
+  const x = parseNum(inp.value);
+  if (x === null) { fb.className = 'fb show close'; fb.textContent = 'הקלידו מספר (אפשר עשרוני, למשל 7.5).'; return; }
+  st.att++; st.last = inp.value;
+  const r = judge(p, x);
+  fb.className = 'fb show ' + r.cls; fb.innerHTML = md(r.msg);
+  log('attempt', q.id, p.id, x, r.ok, r.code || '');
+  if (r.ok) {
+    st.solved = true; st.solvedAt = Date.now(); inp.disabled = true; el.querySelector('[data-act=check]').disabled = true; el.classList.add('solved');
+    if (q.parts.every(pp => P(q.id, pp.id).solved)) { log('qdone', q.id, '', '', true, `${q.parts.reduce((s, pp) => s + P(q.id, pp.id).hints, 0)}h`); setTimeout(() => toast('🎉 סיימתם את ' + (q.label || 'שאלה ' + q.num) + '!'), 400); }
+  } else if (st.att >= 2 && st.hints < p.hints.length) el.querySelector('[data-act=hint]').classList.add('pulse');
+  save(); refreshPart(q, p, el); renderSide();
+}
+function checkChoice(q, p, el, st, fb) {
+  const sel = el.querySelector('input[type=radio]:checked');
+  if (!sel) { fb.className = 'fb show close'; fb.textContent = 'בחרו תשובה.'; return; }
+  const k = +sel.value, c = p.choices[k];
+  st.att++; st.last = k;
+  const ok = !!c.ok;
+  fb.className = 'fb show ' + (ok ? 'ok' : 'bad');
+  fb.innerHTML = md(ok ? '✔ נכון! ' + praise() : '✘ ' + (c.why || 'לא נכון. נסו שוב.'));
+  log('attempt', q.id, p.id, k + 1, ok, ok ? '' : 'choice');
+  if (ok) {
+    st.solved = true; st.solvedAt = Date.now(); el.querySelectorAll('input[type=radio]').forEach(r => r.disabled = true); el.querySelector('[data-act=check]').disabled = true; el.classList.add('solved');
+    if (q.parts.every(pp => P(q.id, pp.id).solved)) { log('qdone', q.id, '', '', true, ''); setTimeout(() => toast('🎉 סיימתם את ' + (q.label || 'שאלה ' + q.num) + '!'), 400); }
+  } else if (st.att >= 2 && st.hints < p.hints.length) el.querySelector('[data-act=hint]').classList.add('pulse');
+  save(); refreshPart(q, p, el); renderSide();
+}
+function hint(q, p, el) {
+  const st = P(q.id, p.id);
+  if (st.hints >= p.hints.length) { toast('אין עוד רמזים – נסו את הפתרון המודרך'); el.querySelector('[data-act=step]').classList.add('pulse'); return; }
+  const t = p.hints[st.hints]; st.hints++;
+  el.querySelector('.hints').insertAdjacentHTML('beforeend', `<div class="hintbox">💡 רמז ${st.hints}: ${md(t)}</div>`);
+  log('hint', q.id, p.id, st.hints); save(); refreshPart(q, p, el); renderSide();
+}
+function step(q, p, el) {
+  const st = P(q.id, p.id);
+  const btn = el.querySelector('[data-act=step]');
+  if (st.steps === 0 && st.hints < p.hints.length && !st.solved && !btn.dataset.warned) {
+    btn.dataset.warned = '1'; btn.innerHTML = '🪜 להציג בכל זאת?'; toast('כדאי לנסות קודם רמז 💡 – או ללחוץ שוב לפתרון המודרך'); el.querySelector('[data-act=hint]').classList.add('pulse'); return;
+  }
+  if (st.steps >= p.steps.length) { toast('הוצגו כל שלבי הפתרון – הקלידו את התשובה'); return; }
+  const t = p.steps[st.steps]; st.steps++;
+  el.querySelector('.steps').insertAdjacentHTML('beforeend', `<div class="stepbox">🪜 שלב ${st.steps}: ${md(t)}</div>`);
+  el.querySelector('[data-act=step]').innerHTML = st.steps < p.steps.length ? '🪜 השלב הבא' : '🪜 פתרון מודרך';
+  log('step', q.id, p.id, st.steps, '', st.steps + '/' + p.steps.length); save(); refreshPart(q, p, el); renderSide();
+}
+
+/* ===================================================================
+   סימולציות וחלונות
+   =================================================================== */
+function openSim(sim, qid = '', pid = '') {
+  $('#simTitle').textContent = '🧪 ' + (sim.label || Sims.NAMES[sim.type]);
+  $('#simModal').classList.add('show');
+  Sims.open(sim.type, sim.preset, $('#simHost'));
+  if (qid) { P(qid, pid || '_').sims++; save(); }
+  log('sim', qid, pid, sim.type);
+}
+document.querySelectorAll('.modal').forEach(m => m.addEventListener('click', e => {
+  if (e.target === m || e.target.hasAttribute('data-close')) { m.classList.remove('show'); if (m.id === 'simModal') Sims.close(); }
+}));
+document.addEventListener('keydown', e => { if (e.key === 'Escape') document.querySelectorAll('.modal.show').forEach(m => { m.classList.remove('show'); Sims.close(); }); });
+
+const FORMULAS = [
+  ['החוק השני של ניוטון', '`ΣF = m·a` (לכל ציר בנפרד: `ΣFx = m·ax` , `ΣFy = m·ay`)'],
+  ['משקל (כוח הכובד)', '`W = m·g` , `g = 10 m/s²`'],
+  ['חיכוך קינטי / סטטי מרבי', '`fk = μk·N` , `fs ≤ μs·N`'],
+  ['מישור משופע', 'לאורך המישור: `mg·sinθ` , בניצב: `mg·cosθ` (בלי כוחות נוספים בניצב: `N = mg·cosθ`)'],
+  ['תנועה בתאוצה קבועה', '`v = v₀ + a·t` , `x = x₀ + v₀·t + ½·a·t²` , `v² = v₀² + 2a·Δx` , `Δx = ½(v₀ + v)·t`'],
+  ['מעלית / חוט אנכי', '`N − mg = m·a` ⇐ `N = m(g + a)` (a חיובי כלפי מעלה)'],
+  ['מערכת גופים קשורים', 'תאוצה משותפת: `a = (כוח חיצוני מניע) / (סכום המסות)`. למתיחות – החוק השני לגוף אחד.'],
+  ['חיבור כוחות', '`ΣF = √(ΣFx² + ΣFy²)` , `tanα = ΣFy / ΣFx`']
+];
+$('#btnFormulas').onclick = () => {
+  $('#infoHost').innerHTML = `<h3>📐 דף נוסחאות</h3><div class="formulas"><table>${FORMULAS.map(r => `<tr><td><b>${r[0]}</b></td><td>${md(r[1])}</td></tr>`).join('')}</table></div>
+    <p style="font-size:14px;color:#555">שלבי עבודה: ① שרטטו תרשים כוחות לכל גוף ② בחרו כיוון חיובי ③ כתבו ΣF = ma לכל ציר ④ פתרו ⑤ בדקו יחידות וסדר גודל.</p>`;
+  $('#infoModal').classList.add('show'); log('formulas');
+};
+$('#btnSims').onclick = () => {
+  const defs = { block: { m: 2, F: 6, v0: 0, mu: 0, tMax: 8 }, elevator: { m: 75, a: 2, v0: 0 }, incline: { angle: 30, mu: 0.2, v0: 0, m: 2, F: 0 }, pulley: { mode: 'table', M: 0.8, m: 0.2, mu: 0 }, vectors: { m: 2, forces: [[6, 0], [8, 30]] }, accel: { a: 3 } };
+  $('#infoHost').innerHTML = `<h3>🧪 סימולציות לחקירה חופשית</h3><div class="simlist">${Object.keys(defs).map(k => `<button class="btn sim" data-k="${k}">${Sims.NAMES[k]}</button>`).join('')}</div>
+    <p style="font-size:14px;margin-top:14px">רוצים עוד? <a href="https://phet.colorado.edu/he/simulations/forces-and-motion-basics" target="_blank" rel="noopener">כוחות ותנועה – PhET</a></p>`;
+  $('#infoModal').classList.add('show');
+  $('#infoHost').querySelectorAll('[data-k]').forEach(b => b.onclick = () => { $('#infoModal').classList.remove('show'); openSim({ type: b.dataset.k, preset: defs[b.dataset.k] }); });
+};
+
+/* ===================================================================
+   ניתוב, כניסה ויציאה
+   =================================================================== */
+function route() {
+  const id = location.hash.slice(1);
+  const q = QUESTIONS.find(x => x.id === id) || QUESTIONS[0];
+  renderQ(q);
+}
+function startApp() {
+  $('#login').hidden = true; $('#appWrap').hidden = false;
+  $('#who').textContent = `${USER.name} · ${USER.cls}`;
+  STATE = store.get(stateKey(), {});
+  window.addEventListener('hashchange', route);
+  route(); flush();
+}
+$('#classList').innerHTML = CONFIG.CLASSES.map(c => `<option value="${esc(c)}">`).join('');
+$('#btnLogin').onclick = () => {
+  const name = $('#inName').value.trim().replace(/\s+/g, ' '), cls = $('#inClass').value.trim();
+  if (name.length < 2 || !cls) { toast('נא למלא שם וכיתה'); return; }
+  USER = { name, cls }; store.set('n2.user', USER); log('login', '', '', navigator.userAgent.slice(0, 80)); startApp();
+};
+$('#inClass').addEventListener('keydown', e => e.key === 'Enter' && $('#btnLogin').click());
+$('#btnLogout').onclick = () => { const bt = $('#btnLogout'); if (!bt.dataset.sure) { bt.dataset.sure = '1'; bt.textContent = 'בטוח? לחצו שוב'; setTimeout(() => { bt.dataset.sure = ''; bt.textContent = 'יציאה'; }, 3000); return; } flush(); store.set('n2.user', null); location.hash = ''; location.reload(); };
+
+if (USER) startApp(); else $('#login').hidden = false;
+</script>
+</body>
+</html>
