@@ -10,18 +10,15 @@
 </head>
 <body>
 
-<!-- ======================= הגדרות ======================= -->
-<script>
-  const CONFIG = {
-    /* הדביקו כאן את כתובת ה-Web App של Apps Script (מסתיימת ב-/exec).
-       כל עוד ריק – האתר עובד במצב הדגמה ושומר רק במכשיר. */
-    API_URL: '',
-    CLASSES: ['י1', 'י2', 'יא1', 'יא2'],   // הכיתות שיוצגו בבחירה (אפשר גם להקליד אחרת)
-    TITLE: 'החוק השני של ניוטון – תרגול'
-  };
-</script>
+<!-- ======================= הגדרות: בקובץ config.js ======================= -->
+<script src="config.js"></script>
+<script>window.CONFIG = window.CONFIG || { API_URL: '', CLASSES: ['י1', 'י2', 'יא1', 'יא2'] };</script>
 <script src="questions.js"></script>
+<script src="rubric.js"></script>
+<script>RUBRIC.apply(QUESTIONS);</script>
 <script src="sims.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script src="mathfmt.js"></script>
 
 <!-- ======================= כניסה ======================= -->
 <section id="login" hidden>
@@ -42,6 +39,7 @@
     <h1>⚛️ החוק השני של ניוטון – תרגול</h1>
     <div class="progress" title="התקדמות"><div id="progBar"></div></div>
     <span class="who" id="progTxt"></span>
+    <button class="btn ghost" id="btnRules">📋 איך נבדקים</button>
     <button class="btn ghost" id="btnFormulas">📐 נוסחאות</button>
     <button class="btn ghost" id="btnSims">🧪 סימולציות</button>
     <span class="who" id="who"></span>
@@ -75,7 +73,7 @@
    =================================================================== */
 const $ = s => document.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const md = s => String(s).replace(/`([^`]+)`/g, '<span class="m" dir="ltr">$1</span>');
+const md = s => String(s).replace(/`([^`]+)`/g, (m, x) => { const r = (typeof MathFmt !== 'undefined') && MathFmt.render(x); return r ? `<span class="mx" dir="ltr">${r}</span>` : `<span class="m" dir="ltr">${esc(x)}</span>`; });
 const store = {
   get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { } }
@@ -167,25 +165,7 @@ function renderQ(q) {
     <div class="qtext">${md(q.text)}</div>
     ${q.fig ? `<div class="fig">${q.fig()}</div>` : ''}
     <div class="qtools">${simBtn(q.sim)}</div>`;
-  q.parts.forEach((p, i) => {
-    const st = P(q.id, p.id);
-    h += `<div class="part ${st.solved ? 'solved' : ''}" id="part-${p.id}">
-      <div class="pq"><span class="plabel">${i + 1}</span>${md(p.q)}</div>
-      ${p.choices ? `<div class="choices">${shuffled(p.choices.length, q.id + p.id).map(k => [p.choices[k], k]).map(([c, k]) => `<label class="choice"><input type="radio" name="ch-${p.id}" value="${k}" ${st.last == k ? 'checked' : ''} ${st.solved ? 'disabled' : ''}><span>${md(c.t)}</span></label>`).join('')}</div>` : ''}
-      <div class="ansrow">
-        ${p.choices ? '' : `<input type="text" inputmode="decimal" dir="ltr" placeholder="תשובה" value="${st.last != null ? esc(st.last) : ''}" ${st.solved ? 'disabled' : ''} aria-label="תשובה לסעיף ${i + 1}">
-        <span class="unit" dir="ltr">${esc(p.unit || '')}</span>`}
-        <button class="btn" data-act="check" ${st.solved ? 'disabled' : ''}>בדיקה</button>
-        <button class="btn hint" data-act="hint">💡 רמז <small>(${st.hints}/${p.hints.length})</small></button>
-        <button class="btn sol" data-act="step">🪜 פתרון מודרך</button>
-        ${simBtn(p.sim)}
-      </div>
-      <div class="fb ${st.solved ? 'show ok' : ''}">${st.solved ? '✔ נפתר' : ''}</div>
-      <div class="hints">${p.hints.slice(0, st.hints).map((t, k) => `<div class="hintbox">💡 רמז ${k + 1}: ${md(t)}</div>`).join('')}</div>
-      <div class="steps">${p.steps.slice(0, st.steps).map((t, k) => `<div class="stepbox">🪜 שלב ${k + 1}: ${md(t)}</div>`).join('')}</div>
-      <div class="meta">${metaTxt(st)}</div>
-    </div>`;
-  });
+  q.parts.forEach((p, i) => { h += partHtml(q, p, i, simBtn); });
   h += `<div class="note"><b>✍️ איפה נתקעתם? כתבו למורה</b> (לא חובה)
       <textarea id="noteTxt" placeholder="למשל: לא הבנתי למה המתיחות קטנה מ-mg"></textarea>
       <button class="btn ghost" id="btnNote">שליחה למורה</button></div>
@@ -197,13 +177,7 @@ function renderQ(q) {
   renderSide();
   log('open', q.id);
   // אירועים
-  q.parts.forEach(p => {
-    const el = $('#part-' + p.id), inp = el.querySelector('.ansrow input');
-    if (inp) inp.addEventListener('keydown', e => { if (e.key === 'Enter') check(q, p, el); });
-    el.querySelector('[data-act=check]').onclick = () => check(q, p, el);
-    el.querySelector('[data-act=hint]').onclick = () => hint(q, p, el);
-    el.querySelector('[data-act=step]').onclick = () => step(q, p, el);
-  });
+  q.parts.forEach(p => bindPart(q, p, $('#part-' + p.id)));
   $('#main').querySelectorAll('[data-sim]').forEach(b => b.onclick = () => {
     const part = b.closest('.part'); openSim(JSON.parse(b.dataset.sim), q.id, part ? part.id.replace('part-', '') : '');
   });
@@ -229,37 +203,208 @@ function refreshPart(q, p, el) {
   el.querySelector('[data-act=hint] small').textContent = `(${st.hints}/${p.hints.length})`;
 }
 
+/* ===================================================================
+   סעיף = שלבים כמו בבגרות: ① נוסחה ② הצבה ותוצאה + יחידות
+   (או: קביעה + נימוק / תרשים כוחות), וציון לפי המחוון על הניסיון הראשון
+   =================================================================== */
+const UNITS = [['', 'יחידות…'], ['m', 'm'], ['s', 's'], ['m/s', 'm/s'], ['m/s²', 'm/s²'], ['N', 'N'], ['kg', 'kg'], ['N/m', 'N/m'], ['°', '°'], ['none', 'ללא יחידות']];
+const unitOk = (p, u) => (p.unit || 'none') === u;
+const W = RUBRIC.W;
+
+function stage(n, title, body, locked = false, cls = '') {
+  return `<div class="stage ${cls} ${locked ? 'locked' : ''}" data-stage="${cls}"><div class="stg-t"><span class="stg-n">${n}</span>${title}</div>${body}<div class="fb"></div></div>`;
+}
+function radios(name, items, order, checked, disabled) {
+  return `<div class="choices">${order.map(k => `<label class="choice"><input type="radio" name="${name}" value="${k}" ${checked == k ? 'checked' : ''} ${disabled ? 'disabled' : ''}><span>${md(items[k])}</span></label>`).join('')}</div>`;
+}
+
+function partHtml(q, p, i, simBtn) {
+  const st = P(q.id, p.id), id = q.id + p.id;
+  let body = '';
+  if (p.fbd) {
+    const rows = RUBRIC.PAL.map(([k, lbl]) => {
+      const s = (st.fbdSel || {})[k];
+      return `<tr><td><label class="fbd-k"><input type="checkbox" data-k="${k}" ${s ? 'checked' : ''} ${st.solved ? 'disabled' : ''}> ${md(lbl)}</label></td>
+        <td><select data-dir="${k}" ${st.solved ? 'disabled' : ''}><option value="">כיוון…</option>${p.fbd.dirs.map(d => `<option value="${d}" ${s === d ? 'selected' : ''}>${RUBRIC.DIRS[d]}</option>`).join('')}</select></td></tr>`;
+    }).join('');
+    body = stage('✎', 'סמנו כל כוח שפועל ובחרו את כיוונו', `<table class="fbd">${rows}</table><button class="btn" data-act="fbd" ${st.solved ? 'disabled' : ''}>בדיקת התרשים</button>`, false, 'fbd');
+  } else if (p.choices) {
+    const claimT = p.reasonOnly ? 'בחרו את ההסבר הפיזיקלי' : p.reasons ? 'קביעה' : 'בחרו תשובה';
+    body = stage(p.reasons ? '①' : '✎', claimT, radios('ch-' + id, p.choices.map(c => c.t), shuffled(p.choices.length, id), st.last, st.cDone) +
+      `<button class="btn" data-act="claim" ${st.cDone ? 'disabled' : ''}>בדיקה</button>`, false, 'claim');
+    if (p.reasons) body += stage('②', 'נימוק – למה?', radios('rs-' + id, p.reasons.map(c => c.t), shuffled(p.reasons.length, id + 'r'), st.rLast, st.rDone) +
+      `<button class="btn" data-act="reason" ${st.rDone ? 'disabled' : ''}>בדיקת הנימוק</button>`, !st.cDone, 'reason');
+  } else {
+    if (p.f) body += stage('①', 'נוסחה – מה כותבים בשורה הראשונה של הפתרון?', radios('f-' + id, p.f, shuffled(p.f.length, id + 'f'), st.fLast, st.fDone || st.solved) +
+      `<button class="btn" data-act="formula" ${st.fDone || st.solved ? 'disabled' : ''}>בדיקת הנוסחה</button>`, false, 'formula');
+    const locked = p.f && !st.fDone && !st.solved;
+    body += stage(p.f ? '②' : '✎', 'הצבה ותוצאה', `<div class="subnote">✍️ במחברת: הציבו את הנתונים בנוסחה במפורש. כאן: התוצאה והיחידות.</div>
+      <div class="ansrow"><input type="text" inputmode="decimal" dir="ltr" placeholder="תוצאה" value="${st.last != null ? esc(st.last) : ''}" ${st.solved || locked ? 'disabled' : ''} aria-label="תוצאה">
+      <select class="unitSel" dir="ltr" ${st.solved || locked ? 'disabled' : ''} aria-label="יחידות">${UNITS.map(u => `<option value="${u[0]}" ${st.uLast === u[0] ? 'selected' : ''}>${u[1]}</option>`).join('')}</select>
+      <button class="btn" data-act="check" ${st.solved || locked ? 'disabled' : ''}>בדיקה</button></div>`, locked, 'answer');
+  }
+  return `<div class="part ${st.solved ? 'solved' : ''}" id="part-${p.id}">
+    <div class="pq"><span class="plabel">${i + 1}</span>${md(p.q)}</div>
+    <details class="rub"><summary>📋 כך זה נבדק בבגרות</summary><div>${RUBRIC.rubricHtml(p)}</div></details>
+    ${body}
+    <div class="tools">
+      <button class="btn hint" data-act="hint">💡 רמז <small>(${st.hints}/${p.hints.length})</small></button>
+      <button class="btn sol" data-act="step">🪜 פתרון מודרך</button>
+      ${simBtn(p.sim)}
+    </div>
+    <div class="hints">${p.hints.slice(0, st.hints).map((t, k) => `<div class="hintbox">💡 רמז ${k + 1}: ${md(t)}</div>`).join('')}</div>
+    <div class="steps">${p.steps.slice(0, st.steps).map((t, k) => `<div class="stepbox">🪜 שלב ${k + 1}: ${md(t)}</div>`).join('')}</div>
+    <div class="scorebox">${st.solved ? scoreHtml(p, st) : ''}</div>
+    <div class="meta">${metaTxt(st)}</div>
+  </div>`;
+}
+
+function bindPart(q, p, el) {
+  const on = (act, fn) => { const b = el.querySelector(`[data-act=${act}]`); if (b) b.onclick = () => fn(q, p, el); };
+  on('formula', checkFormula); on('check', check); on('claim', checkClaim); on('reason', checkReason); on('fbd', checkFbd);
+  on('hint', hint); on('step', step);
+  const inp = el.querySelector('.ansrow input'); if (inp) inp.addEventListener('keydown', e => { if (e.key === 'Enter') check(q, p, el); });
+  el.querySelectorAll('select[data-dir]').forEach(s => s.addEventListener('change', () => { const c = el.querySelector(`input[data-k="${s.dataset.dir}"]`); if (s.value) c.checked = true; }));
+}
+const fbOf = (el, cls) => el.querySelector(`.stage[data-stage="${cls}"] .fb`);
+function say(fb, cls, msg) { fb.className = 'fb show ' + cls; fb.innerHTML = md(msg); }
+const helped = st => st.steps > 0;   // הציץ בפתרון המודרך לפני הניסיון
+
+/* ---------- ① נוסחה ---------- */
+function checkFormula(q, p, el) {
+  const st = P(q.id, p.id), fb = fbOf(el, 'formula');
+  const sel = el.querySelector(`input[name="f-${q.id + p.id}"]:checked`);
+  if (!sel) return say(fb, 'close', 'בחרו נוסחה.');
+  const k = +sel.value, ok = k === 0; st.fLast = k;
+  if (st.fFirst === undefined) { st.fFirst = ok && !helped(st); }
+  log('formula', q.id, p.id, k + 1, ok);
+  if (ok) {
+    st.fDone = true;
+    say(fb, 'ok', '✔ נכון. בבגרות כותבים את הנוסחה כפי שהיא בדף הנוסחאות (או את משוואת הכוחות), ורק אחר כך מציבים.');
+    el.querySelectorAll(`input[name="f-${q.id + p.id}"]`).forEach(r => r.disabled = true); el.querySelector('[data-act=formula]').disabled = true;
+    const ans = el.querySelector('.stage[data-stage="answer"]'); ans.classList.remove('locked'); ans.querySelectorAll('input,select,button').forEach(x => x.disabled = false);
+    ans.querySelector('input').focus();
+  } else say(fb, 'bad', '✘ הנוסחה הזו לא מתאימה לסעיף. ' + (st.fFirst === false && !st._fw ? 'בבגרות היו מורידים על כך ' + W.formula + '%. ' : '') + 'נסו שוב – בדקו אילו גדלים ידועים ומה מחפשים.');
+  if (!ok) st._fw = 1;
+  save(); refreshPart(q, p, el);
+}
+
+/* ---------- ② תוצאה + יחידות ---------- */
 function check(q, p, el) {
-  const st = P(q.id, p.id), fb = el.querySelector('.fb');
-  if (p.choices) return checkChoice(q, p, el, st, fb);
-  const inp = el.querySelector('.ansrow input');
+  const st = P(q.id, p.id), fb = fbOf(el, 'answer');
+  const inp = el.querySelector('.ansrow input'), u = el.querySelector('.unitSel').value;
   const x = parseNum(inp.value);
-  if (x === null) { fb.className = 'fb show close'; fb.textContent = 'הקלידו מספר (אפשר עשרוני, למשל 7.5).'; return; }
-  st.att++; st.last = inp.value;
-  const r = judge(p, x);
-  fb.className = 'fb show ' + r.cls; fb.innerHTML = md(r.msg);
-  log('attempt', q.id, p.id, x, r.ok, r.code || '');
-  if (r.ok) {
-    st.solved = true; st.solvedAt = Date.now(); inp.disabled = true; el.querySelector('[data-act=check]').disabled = true; el.classList.add('solved');
-    if (q.parts.every(pp => P(q.id, pp.id).solved)) { log('qdone', q.id, '', '', true, `${q.parts.reduce((s, pp) => s + P(q.id, pp.id).hints, 0)}h`); setTimeout(() => toast('🎉 סיימתם את ' + (q.label || 'שאלה ' + q.num) + '!'), 400); }
-  } else if (st.att >= 2 && st.hints < p.hints.length) el.querySelector('[data-act=hint]').classList.add('pulse');
+  if (x === null) return say(fb, 'close', 'הקלידו מספר (אפשר עשרוני, למשל 7.5).');
+  st.att++; st.last = inp.value; st.uLast = u;
+  let r = judge(p, x);
+  const uOk = unitOk(p, u);
+  if (p.mag && r.code === 'sign') r = { ok: false, cls: 'close', code: 'magsign', msg: '↔ נשאלתם על <b>גודל</b> – הוא תמיד חיובי. בבגרות: −' + W.magSign + '% על סימן מינוס בתשובה לגודל.' };
+  const first = st.nFirst === undefined;
+  if (first) { st.nFirst = helped(st) ? 'helped' : (r.ok ? 'ok' : r.code); st.uFirst = uOk; }
+  if (r.ok && !uOk) {
+    say(fb, 'close', u === '' ? '✔ המספר נכון – אבל <b>חסרות יחידות</b>. בבגרות: −' + W.units + '%. בחרו יחידות.' :
+      (p.unit === '' ? '✔ המספר נכון – אבל <b>למקדם חיכוך אין יחידות</b>. בבגרות: −10%.' : '✔ המספר נכון – אבל <b>היחידות שגויות</b>. בבגרות: −' + W.units + '%.'));
+    log('attempt', q.id, p.id, x, false, 'units:' + (u || '-'));
+  } else {
+    say(fb, r.cls, r.msg + (r.ok ? '' : (!uOk && u ? ' (גם היחידות לא מתאימות.)' : '')));
+    log('attempt', q.id, p.id, x, r.ok, (r.code || '') + (u ? '' : ' nounit'));
+    if (r.ok) solved(q, p, el, () => { inp.disabled = true; el.querySelector('.unitSel').disabled = true; el.querySelector('[data-act=check]').disabled = true; });
+    else if (st.att >= 2 && st.hints < p.hints.length) el.querySelector('[data-act=hint]').classList.add('pulse');
+  }
   save(); refreshPart(q, p, el); renderSide();
 }
-function checkChoice(q, p, el, st, fb) {
-  const sel = el.querySelector('input[type=radio]:checked');
-  if (!sel) { fb.className = 'fb show close'; fb.textContent = 'בחרו תשובה.'; return; }
-  const k = +sel.value, c = p.choices[k];
-  st.att++; st.last = k;
-  const ok = !!c.ok;
-  fb.className = 'fb show ' + (ok ? 'ok' : 'bad');
-  fb.innerHTML = md(ok ? '✔ נכון! ' + praise() : '✘ ' + (c.why || 'לא נכון. נסו שוב.'));
+
+/* ---------- קביעה / נימוק ---------- */
+function checkClaim(q, p, el) {
+  const st = P(q.id, p.id), fb = fbOf(el, 'claim'), id = q.id + p.id;
+  const sel = el.querySelector(`input[name="ch-${id}"]:checked`); if (!sel) return say(fb, 'close', 'בחרו תשובה.');
+  const k = +sel.value, c = p.choices[k], ok = !!c.ok; st.att++; st.last = k;
+  if (st.cFirst === undefined) st.cFirst = ok && !helped(st);
   log('attempt', q.id, p.id, k + 1, ok, ok ? '' : 'choice');
   if (ok) {
-    st.solved = true; st.solvedAt = Date.now(); el.querySelectorAll('input[type=radio]').forEach(r => r.disabled = true); el.querySelector('[data-act=check]').disabled = true; el.classList.add('solved');
-    if (q.parts.every(pp => P(q.id, pp.id).solved)) { log('qdone', q.id, '', '', true, ''); setTimeout(() => toast('🎉 סיימתם את ' + (q.label || 'שאלה ' + q.num) + '!'), 400); }
-  } else if (st.att >= 2 && st.hints < p.hints.length) el.querySelector('[data-act=hint]').classList.add('pulse');
+    st.cDone = true; el.querySelectorAll(`input[name="ch-${id}"]`).forEach(r => r.disabled = true); el.querySelector('[data-act=claim]').disabled = true;
+    if (p.reasons) {
+      say(fb, 'ok', '✔ הקביעה נכונה (' + W.claim + '% מהסעיף). עכשיו – הנימוק, שעליו ' + W.reason + '% מהניקוד.');
+      const rs = el.querySelector('.stage[data-stage="reason"]'); rs.classList.remove('locked'); rs.querySelectorAll('input,button').forEach(x => x.disabled = false);
+    } else { say(fb, 'ok', '✔ נכון! ' + praise()); solved(q, p, el); }
+  } else { say(fb, 'bad', '✘ ' + (c.why || 'לא נכון. נסו שוב.')); if (st.att >= 2 && st.hints < p.hints.length) el.querySelector('[data-act=hint]').classList.add('pulse'); }
   save(); refreshPart(q, p, el); renderSide();
 }
+function checkReason(q, p, el) {
+  const st = P(q.id, p.id), fb = fbOf(el, 'reason'), id = q.id + p.id;
+  const sel = el.querySelector(`input[name="rs-${id}"]:checked`); if (!sel) return say(fb, 'close', 'בחרו נימוק.');
+  const k = +sel.value, c = p.reasons[k], ok = !!c.ok; st.rLast = k;
+  if (st.rFirst === undefined) st.rFirst = ok && !helped(st);
+  log('reason', q.id, p.id, k + 1, ok);
+  if (ok) { st.rDone = true; say(fb, 'ok', '✔ נימוק נכון – זה מה שהבודק מחפש: החלת חוק פיזיקלי על המצב.'); el.querySelectorAll(`input[name="rs-${id}"]`).forEach(r => r.disabled = true); el.querySelector('[data-act=reason]').disabled = true; solved(q, p, el); }
+  else say(fb, 'bad', '✘ ' + (c.why || 'הנימוק לא מספיק.') + ' בבגרות נימוק כזה לא מקבל את ' + W.reason + '% של הנימוק.');
+  save(); refreshPart(q, p, el); renderSide();
+}
+
+/* ---------- תרשים כוחות ---------- */
+function checkFbd(q, p, el) {
+  const st = P(q.id, p.id), fb = fbOf(el, 'fbd'), req = p.fbd.forces, n = Object.keys(req).length, each = 100 / n;
+  const sel = {}; el.querySelectorAll('input[data-k]').forEach(c => { if (c.checked) sel[c.dataset.k] = el.querySelector(`select[data-dir="${c.dataset.k}"]`).value || '?'; });
+  st.fbdSel = sel;
+  let score = 0; const msgs = [], lost = [];
+  const name = k => RUBRIC.PAL.find(x => x[0] === k)[1];
+  for (const [k, d] of Object.entries(req)) {
+    if (!sel[k]) {
+      const alt = k === 'fk' && sel.fs ? 'fs' : k === 'fs' && sel.fk ? 'fk' : null;
+      if (alt) { score += sel[alt] === d ? each / 2 : 0; msgs.push(`החיכוך כאן ${k === 'fk' ? '<b>קינטי</b> – הגוף מחליק על המשטח' : '<b>סטטי</b> – אין החלקה'}; השם שבחרתם שגוי (−${Math.round(each / 2)}%).`); lost.push('שם חיכוך'); }
+      else { msgs.push(`חסר כוח אחד לפחות (−${Math.round(each)}%). חשבו: מה עוד נוגע בגוף או מושך אותו?`); lost.push('כוח חסר'); }
+      continue;
+    }
+    score += each / 2;
+    if (sel[k] === d) score += each / 2; else { msgs.push(`${name(k)}: הכיוון ${sel[k] === '?' ? 'לא נבחר' : 'שגוי'} (−${Math.round(each / 2)}%).`); lost.push('כיוון'); }
+  }
+  for (const k of Object.keys(sel)) if (!(k in req) && !((k === 'fs' && 'fk' in req && !sel.fk) || (k === 'fk' && 'fs' in req && !sel.fs))) {
+    score -= W.extraForce; lost.push('כוח מיותר');
+    msgs.push(['mov', 'inert', 'cent'].includes(k) ? `${name(k)} – <b>אין כוח כזה</b>: אין לו גורם מפעיל. בבגרות: −${W.extraForce}%.` : `${name(k)} לא פועל על הגוף במצב הזה (−${W.extraForce}%).`);
+  }
+  score = Math.max(0, Math.round(score));
+  if (st.fbdFirst === undefined) { st.fbdFirst = helped(st) ? null : score; st.fbdLost = lost; }
+  st.att++;
+  log('fbd', q.id, p.id, score, score === 100, lost.join('|'));
+  if (score === 100) { say(fb, 'ok', '✔ תרשים מלא ונכון: כל הכוחות, עם שמות וכיוונים, בלי כוחות מיותרים.'); el.querySelectorAll('.fbd input,.fbd select').forEach(x => x.disabled = true); el.querySelector('[data-act=fbd]').disabled = true; solved(q, p, el); }
+  else say(fb, score >= 50 ? 'close' : 'bad', `התרשים היה מקבל <b>${score}%</b>.<br>` + [...new Set(msgs)].join('<br>'));
+  save(); refreshPart(q, p, el); renderSide();
+}
+
+/* ---------- ציון לפי המחוון (ניסיון ראשון) ---------- */
+function examScore(p, st) {
+  const lost = [];
+  if (p.fbd) { if (st.fbdFirst == null) return null; if (st.fbdFirst < 100) lost.push(...new Set(st.fbdLost)); return { s: st.fbdFirst, lost }; }
+  if (p.choices) {
+    if (st.cFirst === undefined) return null;
+    if (p.reasons) { let s = 0; if (st.cFirst) s += W.claim; else lost.push(`קביעה (${W.claim}%)`); if (st.rFirst) s += W.reason; else lost.push(`נימוק (${W.reason}%)`); return { s, lost }; }
+    if (!st.cFirst) lost.push(p.reasonOnly ? 'הסבר (100%)' : 'תשובה'); return { s: st.cFirst ? 100 : 0, lost };
+  }
+  if (st.nFirst === 'helped' || st.nFirst === undefined) return null;
+  let s = 0;
+  if (p.f) { if (st.fFirst) s += W.formula; else lost.push(`נוסחה (${W.formula}%)`); } else s += W.formula;
+  const c = st.nFirst;
+  if (c === 'ok') s += W.sub + W.result;
+  else if (c === 'magsign') { s += W.sub + W.result - W.magSign; lost.push(`סימן מינוס בגודל (${W.magSign}%)`); }
+  else if (c === 'close' || c === 'sign' || c === 'units') { s += W.sub; lost.push(`תוצאה (${W.result}%)`); }
+  else lost.push(`הצבה ותוצאה (${W.sub + W.result}%)`);
+  if (st.uFirst) s += W.units; else lost.push(`יחידות (${W.units}%)`);
+  return { s: Math.max(0, s), lost };
+}
+function scoreHtml(p, st) {
+  const r = examScore(p, st);
+  if (!r) return '<div class="score none">🎓 נעזרתם בפתרון המודרך לפני הניסיון הראשון – אין הערכת ניקוד לסעיף הזה.</div>';
+  return `<div class="score ${r.s === 100 ? 'full' : r.s >= 60 ? 'mid' : 'low'}">🎓 <b>אילו זו הייתה בגרות</b> (לפי הניסיון הראשון): <b dir="ltr">${r.s}%</b> מניקוד הסעיף${r.lost.length ? ' · <span class="lost">הורדו: ' + r.lost.map(esc).join(' · ') + '</span>' : ' – ניקוד מלא!'}${st.hints ? ' <small>(נעזרתם ב־' + st.hints + ' רמזים)</small>' : ''}</div>`;
+}
+function solved(q, p, el, extra) {
+  const st = P(q.id, p.id);
+  st.solved = true; st.solvedAt = Date.now(); el.classList.add('solved'); if (extra) extra();
+  const r = examScore(p, st);
+  log('score', q.id, p.id, r ? r.s : '', '', r ? r.lost.join('|') : 'helped');
+  el.querySelector('.scorebox').innerHTML = scoreHtml(p, st);
+  if (q.parts.every(pp => P(q.id, pp.id).solved)) { log('qdone', q.id, '', '', true, ''); setTimeout(() => toast('🎉 סיימתם את ' + (q.label || 'שאלה ' + q.num) + '!'), 400); }
+}
+
 function hint(q, p, el) {
   const st = P(q.id, p.id);
   if (st.hints >= p.hints.length) { toast('אין עוד רמזים – נסו את הפתרון המודרך'); el.querySelector('[data-act=step]').classList.add('pulse'); return; }
@@ -295,21 +440,43 @@ document.querySelectorAll('.modal').forEach(m => m.addEventListener('click', e =
 }));
 document.addEventListener('keydown', e => { if (e.key === 'Escape') document.querySelectorAll('.modal.show').forEach(m => { m.classList.remove('show'); Sims.close(); }); });
 
-const FORMULAS = [
-  ['החוק השני של ניוטון', '`ΣF = m·a` (לכל ציר בנפרד: `ΣFx = m·ax` , `ΣFy = m·ay`)'],
-  ['משקל (כוח הכובד)', '`W = m·g` , `g = 10 m/s²`'],
-  ['חיכוך קינטי / סטטי מרבי', '`fk = μk·N` , `fs ≤ μs·N`'],
-  ['מישור משופע', 'לאורך המישור: `mg·sinθ` , בניצב: `mg·cosθ` (בלי כוחות נוספים בניצב: `N = mg·cosθ`)'],
-  ['תנועה בתאוצה קבועה', '`v = v₀ + a·t` , `x = x₀ + v₀·t + ½·a·t²` , `v² = v₀² + 2a·Δx` , `Δx = ½(v₀ + v)·t`'],
-  ['מעלית / חוט אנכי', '`N − mg = m·a` ⇐ `N = m(g + a)` (a חיובי כלפי מעלה)'],
-  ['מערכת גופים קשורים', 'תאוצה משותפת: `a = (כוח חיצוני מניע) / (סכום המסות)`. למתיחות – החוק השני לגוף אחד.'],
-  ['חיבור כוחות', '`ΣF = √(ΣFx² + ΣFy²)` , `tanα = ΣFy / ΣFx`']
+/* דף הנוסחאות – העתק מדויק של פרק המכניקה ב"נוסחאות ונתונים בפיזיקה" (5 יח"ל, משרד החינוך, החל מקיץ תש"ף) */
+const OFFICIAL = [
+  { head: 'קינמטיקה — תנועה לאורך קו ישר', rows: [
+    ['מהירות רגעית', ['v = \\frac{dx}{dt}']],
+    ['תאוצה רגעית', ['a = \\frac{dv}{dt}']],
+    ['מהירות ממוצעת', ['\\bar{v} = \\frac{\\Delta x}{\\Delta t}']],
+    ['תנועה שוות–תאוצה', ['v = v_0 + at', 'x = x_0 + v_0 t + \\frac{1}{2}at^2', 'x = x_0 + \\frac{v_0 + v}{2}\\,t', 'v^2 = v_0^2 + 2a\\,(x - x_0)']],
+    ['מהירות של B ביחס ל־A', ['v_{B,A} = v_B - v_A']]
+  ]},
+  { head: 'דינמיקה', rows: [
+    ['כוח הכבידה', ['F = mg']],
+    ['חוק הוק (גודל כוח אלסטי)', ['F = k\\,\\Delta \\ell']],
+    ['גודל כוח חיכוך — סטטי', ['f_s \\le \\mu_s N']],
+    ['גודל כוח חיכוך — קינטי', ['f_k = \\mu_k N']],
+    ['החוק השני של ניוטון', ['\\Sigma \\vec{F} = m\\vec{a}']],
+    ['צפיפות חומר', ['\\rho = \\frac{m}{V}']]
+  ]}
 ];
+const HELPERS = [
+  ['רכיב הכובד לאורך מישור משופע', ['mg\\,\\sin\\theta']],
+  ['רכיב הכובד בניצב למישור משופע', ['mg\\,\\cos\\theta']],
+  ['גוף על רצפת מעלית / תלוי בחוט', ['N - mg = ma \\;\\Rightarrow\\; N = m(g + a)']],
+  ['גודל וכיוון של כוח שקול', ['\\Sigma F = \\sqrt{(\\Sigma F_x)^2 + (\\Sigma F_y)^2}', '\\tan\\alpha = \\frac{\\Sigma F_y}{\\Sigma F_x}']],
+  ['תאוצת הכובד בתרגול', ['g = 10\\ \\mathrm{m/s^2}']]
+];
+const tex = (t, cls = '') => { const r = (typeof MathFmt !== 'undefined') && MathFmt.render('$\\displaystyle ' + t + '$'); return `<div class="fx ${cls}" dir="ltr">${r || esc(t)}</div>`; };
 $('#btnFormulas').onclick = () => {
-  $('#infoHost').innerHTML = `<h3>📐 דף נוסחאות</h3><div class="formulas"><table>${FORMULAS.map(r => `<tr><td><b>${r[0]}</b></td><td>${md(r[1])}</td></tr>`).join('')}</table></div>
-    <p style="font-size:14px;color:#555">שלבי עבודה: ① שרטטו תרשים כוחות לכל גוף ② בחרו כיוון חיובי ③ כתבו ΣF = ma לכל ציר ④ פתרו ⑤ בדקו יחידות וסדר גודל.</p>`;
+  const box = b => `<table class="ofx"><thead><tr><th colspan="2">${b.head}</th></tr></thead><tbody>${b.rows.map(r => `<tr><td class="lbl">${r[0]}</td><td class="frm">${r[1].map(t => tex(t)).join('')}</td></tr>`).join('')}</tbody></table>`;
+  $('#infoHost').innerHTML = `<h3>📐 דף נוסחאות – מכניקה</h3>
+    <p class="ofx-src">מתוך "נוסחאות ונתונים בפיזיקה" – נספח לבחינות הבגרות ברמה של 5 יח"ל (משרד החינוך, החל מקיץ תש"ף), עמ' 2.</p>
+    <div class="ofx-wrap">${OFFICIAL.map(box).join('')}</div>
+    <h4 style="margin:18px 0 6px">עזרים לפתרון <small style="font-weight:400;color:#92400e">(לא מופיעים בדף הנוסחאות של הבחינה)</small></h4>
+    <table class="ofx helpers"><tbody>${HELPERS.map(r => `<tr><td class="lbl">${r[0]}</td><td class="frm">${r[1].map(t => tex(t)).join('')}</td></tr>`).join('')}</tbody></table>
+    <p style="font-size:14px;color:#555">שלבי עבודה: ① שרטטו תרשים כוחות לכל גוף ② בחרו כיוון חיובי ③ כתבו את החוק השני לכל ציר ④ פתרו ⑤ בדקו יחידות וסדר גודל.</p>`;
   $('#infoModal').classList.add('show'); log('formulas');
 };
+$('#btnRules').onclick = () => { $('#infoHost').innerHTML = md(RUBRIC.GENERAL); $('#infoModal').classList.add('show'); log('rules'); };
 $('#btnSims').onclick = () => {
   const defs = { block: { m: 2, F: 6, v0: 0, mu: 0, tMax: 8 }, elevator: { m: 75, a: 2, v0: 0 }, incline: { angle: 30, mu: 0.2, v0: 0, m: 2, F: 0 }, pulley: { mode: 'table', M: 0.8, m: 0.2, mu: 0 }, vectors: { m: 2, forces: [[6, 0], [8, 30]] }, accel: { a: 3 } };
   $('#infoHost').innerHTML = `<h3>🧪 סימולציות לחקירה חופשית</h3><div class="simlist">${Object.keys(defs).map(k => `<button class="btn sim" data-k="${k}">${Sims.NAMES[k]}</button>`).join('')}</div>

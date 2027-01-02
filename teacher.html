@@ -37,12 +37,13 @@
 </style>
 </head>
 <body>
-<script>
-  const CONFIG = {
-    API_URL: '',          // אותה כתובת /exec כמו ב-index.html
-  };
-</script>
+<script src="config.js"></script>
+<script>window.CONFIG = window.CONFIG || { API_URL: '' };</script>
 <script src="questions.js"></script>
+<script src="rubric.js"></script>
+<script>RUBRIC.apply(QUESTIONS);</script>
+<script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script src="mathfmt.js"></script>
 
 <header class="top"><h1>📊 דשבורד מורה – החוק השני של ניוטון</h1><span class="who" id="upd"></span></header>
 <div class="wrap">
@@ -69,16 +70,18 @@
 <script>
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const md = s => String(s).replace(/`([^`]+)`/g, '<span class="m" dir="ltr">$1</span>');
+const md = s => String(s).replace(/`([^`]+)`/g, (m, x) => { const r = (typeof MathFmt !== 'undefined') && MathFmt.render(x); return r ? `<span class="mx" dir="ltr">${r}</span>` : `<span class="m" dir="ltr">${esc(x)}</span>`; });
 const qs = q => q.short || 'ש' + q.num;
 const ansTxt = p => p.choices ? 'בחירה ' + (p.choices.findIndex(c => c.ok) + 1) : `${p.ans} ${p.unit || ''}`;
+const PMAP = {};
 const PARTS = QUESTIONS.flatMap(q => q.parts.map((p, i) => ({ q, p, i, key: q.id + p.id })));
+PARTS.forEach(P => PMAP[P.key] = P.p);
 let ROWS = [], DATA = null, TAB = 'mx';
 
 /* ---------------- טעינה ---------------- */
 $('#key').value = localStorage.getItem('n2.tkey') || '';
 async function load() {
-  if (!CONFIG.API_URL) { ROWS = demoRows(); $('#demo').innerHTML = '<div class="demo">מצב הדגמה – הנתונים מומצאים. הדביקו את כתובת ה-Apps Script ב-CONFIG.API_URL כדי לראות נתונים אמיתיים.</div>'; build(); return; }
+  if (!CONFIG.API_URL) { ROWS = demoRows(); $('#demo').innerHTML = '<div class="demo">מצב הדגמה – הנתונים מומצאים. הדביקו את כתובת ה-Apps Script בקובץ config.js כדי לראות נתונים אמיתיים.</div>'; build(); return; }
   localStorage.setItem('n2.tkey', $('#key').value);
   $('#upd').textContent = 'טוען…';
   try {
@@ -105,8 +108,16 @@ function build() {
     if (type === 'note') { s.notes.push({ t, qid, text: value }); continue; }
     if (type === 'sim') { s.sims++; }
     if (!qid || !part) continue;
-    const c = s.parts[qid + part] = s.parts[qid + part] || { att: 0, wrong: [], hints: 0, steps: 0, ok: false, sims: 0 };
-    if (type === 'attempt') { c.att++; if (correct === 1 || correct === true || correct === '1') { if (!c.ok) c.attToOk = c.att; c.ok = true; } else c.wrong.push(value); }
+    const c = s.parts[qid + part] = s.parts[qid + part] || { att: 0, wrong: [], hints: 0, steps: 0, ok: false, sims: 0, fw: 0 };
+    const isOk = correct === 1 || correct === true || correct === '1', pp = PMAP[qid + part];
+    if (type === 'attempt' || type === 'fbd') {
+      c.att++;
+      if (isOk) { if (!c.ok && !(pp && pp.reasons)) { c.attToOk = c.att; c.ok = true; } }
+      else c.wrong.push(type === 'fbd' ? value + '%' : String(extra || '').startsWith('units') ? value + ' (יחידות)' : value);
+    }
+    if (type === 'formula' && !isOk) c.fw++;
+    if (type === 'reason' && isOk) { c.ok = true; c.attToOk = c.attToOk || c.att; }
+    if (type === 'score') { c.ok = true; if (c.score === undefined) { c.score = value === '' ? null : +value; c.lost = String(extra || '').split('|').filter(x => x && x !== 'helped'); } }
     if (type === 'hint') c.hints = Math.max(c.hints, +value || 0);
     if (type === 'step') c.steps = Math.max(c.steps, +value || 0);
     if (type === 'sim') c.sims++;
@@ -143,7 +154,9 @@ function partStats(list) {
       pOk: n ? ok / n : 0, pAlone: n ? alone / n : 0,
       avgAtt: solvedAtt.length ? solvedAtt.reduce((a, b) => a + b, 0) / solvedAtt.length : 0,
       pHint: n ? cs.filter(c => c.hints).length / n : 0, pSol: n ? cs.filter(c => c.steps).length / n : 0,
-      difficulty: n ? 1 - (alone / n) : -1, top
+      difficulty: n ? 1 - (alone / n) : -1, top,
+      avgScore: (() => { const v = cs.map(c => c.score).filter(x => typeof x === 'number'); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; })(),
+      lostTop: (() => { const m = {}; cs.forEach(c => (c.lost || []).forEach(l => { const k = l.replace(/\s*\(.*\)/, ''); m[k] = (m[k] || 0) + 1; })); return Object.entries(m).sort((a, b) => b[1] - a[1]).slice(0, 3); })()
     };
   });
 }
@@ -161,6 +174,7 @@ function render() {
     <div class="card"><div class="n">${solvedAvg.toFixed(1)} / ${totalParts}</div><div class="l">ממוצע סעיפים שנפתרו</div></div>
     <div class="card"><div class="n">${(100 * st.reduce((s, x) => s + x.alone, 0) / Math.max(1, st.reduce((s, x) => s + x.ok, 0))).toFixed(0)}%</div><div class="l">מהפתרונות – בלי רמזים</div></div>
     <div class="card"><div class="n">${hardest ? qs(hardest.P.q) + ' (' + (hardest.P.i + 1) + ')' : '—'}</div><div class="l">הסעיף הקשה ביותר${hardest ? ' – ' + esc(hardest.P.q.title) : ''}</div></div>
+    <div class="card"><div class="n">${(() => { const v = list.flatMap(s => Object.values(s.parts).map(c => c.score)).filter(x => typeof x === 'number'); return v.length ? Math.round(v.reduce((a, b) => a + b, 0) / v.length) + '%' : '—'; })()}</div><div class="l">ציון מחוון ממוצע (ניסיון ראשון)</div></div>
     <div class="card"><div class="n">${list.reduce((s, x) => s + x.notes.length, 0)}</div><div class="l">הודעות מתלמידים</div></div>`;
   if (TAB === 'mx') renderMatrix(list);
   if (TAB === 'df') renderDiff(st);
@@ -176,7 +190,7 @@ function renderMatrix(list) {
     h += `<tr><td class="nm" data-i="${idx}">${esc(s.name)}</td><td>${esc(s.cls)}</td><td>${ok}</td><td>${fmtTime(s.last)}</td>`;
     PARTS.forEach(P => {
       const c = s.parts[P.key], x = cellOf(c);
-      const tip = c ? `ניסיונות ${c.att} · רמזים ${c.hints} · שלבי פתרון ${c.steps}${c.wrong.length ? ' · תשובות שגויות: ' + c.wrong.slice(-5).join(', ') : ''}` : '';
+      const tip = c ? `${typeof c.score === 'number' ? 'מחוון: ' + c.score + '%' + (c.lost && c.lost.length ? ' (הורד: ' + c.lost.join(', ') + ')' : '') + ' · ' : ''}ניסיונות ${c.att} · רמזים ${c.hints} · שלבי פתרון ${c.steps}${c.wrong.length ? ' · תשובות שגויות: ' + c.wrong.slice(-5).join(', ') : ''}` : '';
       h += `<td class="${x.cls}" title="${esc(tip)}">${x.txt}</td>`;
     });
     h += '</tr>';
@@ -188,19 +202,19 @@ function renderMatrix(list) {
 }
 let sortKey = 'difficulty', sortDir = -1;
 function renderDiff(st) {
-  const cols = [['q', 'שאלה'], ['part', 'סעיף'], ['n', 'ניסו'], ['pOk', 'פתרו'], ['pAlone', 'פתרו לבד'], ['avgAtt', 'ניסיונות עד פתרון'], ['pHint', 'השתמשו ברמז'], ['pSol', 'פתרון מודרך'], ['top', 'תשובות שגויות נפוצות']];
+  const cols = [['q', 'שאלה'], ['part', 'סעיף'], ['n', 'ניסו'], ['pOk', 'פתרו'], ['pAlone', 'פתרו לבד'], ['avgAtt', 'ניסיונות עד פתרון'], ['pHint', 'השתמשו ברמז'], ['pSol', 'פתרון מודרך'], ['avgScore', 'ציון מחוון ממוצע'], ['lost', 'על מה הורידו'], ['top', 'תשובות שגויות נפוצות']];
   const rows = st.filter(x => x.n > 0).sort((a, b) => sortDir * ((a[sortKey] ?? 0) - (b[sortKey] ?? 0)));
   const pct = v => `${(100 * v).toFixed(0)}%<span class="bar-in"><i style="width:${100 * v}%"></i></span>`;
   let h = '<p style="font-size:14px;color:#555">ממוין לפי קושי (אחוז שלא פתרו לבד). לחצו על כותרת למיון. תשובה שגויה בכתום = טעות מוכרת, ריחוף מציג את ההסבר.</p><table class="df"><thead><tr>';
   h += cols.map(c => `<th data-k="${c[0]}">${c[1]}</th>`).join('') + '</tr></thead><tbody>';
   rows.forEach(x => {
     h += `<tr><td>${esc(qs(x.P.q))}<br><small>${esc(x.P.q.title)}</small></td><td style="max-width:320px">${x.P.i + 1}. ${md(esc(x.P.p.q))}<br><small>תשובה: <span dir="ltr">${esc(ansTxt(x.P.p))}</span></small></td>
-      <td>${x.n}</td><td>${pct(x.pOk)}</td><td>${pct(x.pAlone)}</td><td>${x.avgAtt ? x.avgAtt.toFixed(1) : '—'}</td><td>${pct(x.pHint)}</td><td>${pct(x.pSol)}</td>
+      <td>${x.n}</td><td>${pct(x.pOk)}</td><td>${pct(x.pAlone)}</td><td>${x.avgAtt ? x.avgAtt.toFixed(1) : '—'}</td><td>${pct(x.pHint)}</td><td>${pct(x.pSol)}</td><td>${x.avgScore == null ? '—' : Math.round(x.avgScore) + '%'}</td><td>${x.lostTop.map(([k, n]) => `<span class="wv k">${esc(k)} ×${n}</span>`).join(' ')}</td>
       <td>${x.top.map(t => `<span class="wv ${t.known ? 'k' : ''}" title="${esc(t.known)}" dir="ltr">${esc(t.v)} ×${t.cnt}</span>`).join(' ')}</td></tr>`;
   });
   $('#panel').innerHTML = h + '</tbody></table>' + (rows.length ? '' : '<p>אין עדיין נתונים.</p>');
   $('#panel').querySelectorAll('th[data-k]').forEach(th => th.onclick = () => {
-    const k = th.dataset.k; if (k === 'q' || k === 'part' || k === 'top') { sortKey = 'difficulty'; } else { sortDir = sortKey === k ? -sortDir : -1; sortKey = k; } renderDiff(st);
+    const k = th.dataset.k; if (k === 'q' || k === 'part' || k === 'top' || k === 'lost') { sortKey = 'difficulty'; } else { sortDir = sortKey === k ? -sortDir : -1; sortKey = k; } renderDiff(st);
   });
 }
 function renderNotes(list) {
@@ -212,11 +226,11 @@ function renderNotes(list) {
 }
 function showStudent(s) {
   const ok = Object.values(s.parts).filter(c => c.ok).length;
-  const struggled = PARTS.map(P => ({ P, c: s.parts[P.key] })).filter(x => x.c && (!x.c.ok || x.c.steps || x.c.att >= 3));
-  const names = { open: 'פתח שאלה', attempt: 'ניסיון', hint: 'רמז', step: 'שלב פתרון', sim: 'סימולציה', note: 'הודעה', login: 'כניסה', qdone: 'סיים שאלה', formulas: 'דף נוסחאות' };
+  const struggled = PARTS.map(P => ({ P, c: s.parts[P.key] })).filter(x => x.c && (!x.c.ok || x.c.steps || x.c.att >= 3 || (typeof x.c.score === 'number' && x.c.score < 70)));
+  const names = { formula: 'בחירת נוסחה', reason: 'נימוק', fbd: 'תרשים כוחות', score: 'ציון מחוון', rules: 'כללי בדיקה', open: 'פתח שאלה', attempt: 'ניסיון', hint: 'רמז', step: 'שלב פתרון', sim: 'סימולציה', note: 'הודעה', login: 'כניסה', qdone: 'סיים שאלה', formulas: 'דף נוסחאות' };
   let h = `<h3>${esc(s.name)} · ${esc(s.cls)}</h3>
     <p>נפתרו ${ok} מתוך ${PARTS.length} סעיפים · סימולציות שנפתחו: ${s.sims} · פעילות ראשונה ${fmtTime(s.first)} · אחרונה ${fmtTime(s.last)}</p>
-    <h4>איפה התקשה</h4>${struggled.length ? '<ul>' + struggled.map(x => `<li>${esc(qs(x.P.q))} סעיף ${x.P.i + 1} – ${x.c.ok ? 'נפתר' : '<b>לא נפתר</b>'}, ${x.c.att} ניסיונות, ${x.c.hints} רמזים, ${x.c.steps} שלבי פתרון${x.c.wrong.length ? ' · שגויות: <span dir="ltr">' + esc(x.c.wrong.slice(-4).join(', ')) + '</span>' : ''}</li>`).join('') + '</ul>' : '<p>לא נמצאו קשיים בולטים 👍</p>'}
+    <h4>איפה התקשה</h4>${struggled.length ? '<ul>' + struggled.map(x => `<li>${esc(qs(x.P.q))} סעיף ${x.P.i + 1} – ${x.c.ok ? 'נפתר' : '<b>לא נפתר</b>'}${typeof x.c.score === 'number' ? ' (מחוון ' + x.c.score + '%' + (x.c.lost && x.c.lost.length ? ': ' + esc(x.c.lost.join(', ')) : '') + ')' : ''}, ${x.c.att} ניסיונות, ${x.c.hints} רמזים, ${x.c.steps} שלבי פתרון${x.c.wrong.length ? ' · שגויות: <span dir="ltr">' + esc(x.c.wrong.slice(-4).join(', ')) + '</span>' : ''}</li>`).join('') + '</ul>' : '<p>לא נמצאו קשיים בולטים 👍</p>'}
     ${s.notes.length ? '<h4>הודעות</h4>' + s.notes.map(n => `<div class="msg">${esc(n.text)} <small>(${fmtTime(n.t)})</small></div>`).join('') : ''}
     <h4>ציר זמן (50 אחרונים)</h4><div class="tl">${s.events.slice(-50).reverse().map(e => {
       const q = QUESTIONS.find(q => q.id === e.qid);
@@ -243,7 +257,7 @@ function demoRows() {
   const rows = [], t0 = Date.now() - 3 * 864e5;
   names.forEach((n, i) => {
     const cls = i < 6 ? 'י1' : 'י2', skill = 0.35 + rnd() * 0.6; let t = t0 + rnd() * 2 * 864e5;
-    const ev = (qid, part, type, value = '', correct = '') => { t += 20000 + rnd() * 90000; rows.push([new Date(t).toISOString(), new Date(t).toISOString(), n, cls, 'demo', qid, part, type, value, correct, '']); };
+    const ev = (qid, part, type, value = '', correct = '', extra = '') => { t += 20000 + rnd() * 90000; rows.push([new Date(t).toISOString(), new Date(t).toISOString(), n, cls, 'demo', qid, part, type, value, correct, extra]); };
     ev('', '', 'login');
     const howMany = Math.floor(8 + rnd() * QUESTIONS.length);
     QUESTIONS.slice(0, howMany).forEach(q => {
@@ -252,7 +266,12 @@ function demoRows() {
         const hard = (p.mistakes ? 0.15 : 0) + (q.sec >= 3 ? 0.15 : 0);
         let tries = 0, hints = 0, steps = 0, solved = false;
         while (tries < 5 && !solved) {
-          if (rnd() < skill - hard + hints * 0.15 + steps * 0.3) { ev(q.id, p.id, 'attempt', p.choices ? p.choices.findIndex(c => c.ok) + 1 : p.ans, 1); solved = true; break; }
+          if (rnd() < skill - hard + hints * 0.15 + steps * 0.3) { ev(q.id, p.id, 'attempt', p.choices ? p.choices.findIndex(c => c.ok) + 1 : p.ans, 1); solved = true;
+            const lost = []; let sc = 100;
+            if (p.f && rnd() > skill) { lost.push('נוסחה (30%)'); sc -= 30; }
+            if (!p.choices && !p.fbd && rnd() > skill + 0.2) { lost.push('יחידות (10%)'); sc -= 10; }
+            if (tries) { lost.push(p.choices ? 'נימוק (60%)' : 'הצבה ותוצאה (60%)'); sc -= 60; }
+            ev(q.id, p.id, 'score', Math.max(0, sc), '', lost.join('|')); break; }
           const wrong = p.choices ? 2 + Math.floor(rnd() * (p.choices.length - 1)) : p.mistakes && rnd() < 0.6 ? p.mistakes[Math.floor(rnd() * p.mistakes.length)].v : +(p.ans * (0.5 + rnd())).toFixed(2);
           ev(q.id, p.id, 'attempt', wrong, 0); tries++;
           if (tries >= 2 && hints < p.hints.length && rnd() < 0.7) ev(q.id, p.id, 'hint', ++hints);
